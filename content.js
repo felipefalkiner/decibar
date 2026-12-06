@@ -275,16 +275,19 @@
 
   function connectPort() {
     if (port || !panelOpen) return;
+    let p;
     try {
-      port = chrome.runtime.connect({ name: 'decibar' });
+      p = chrome.runtime.connect({ name: 'decibar' });
     } catch {
       port = null;
       panelOpen = false;
       return;
     }
+    port = p;
     postedStreams = false;
-    port.onDisconnect.addListener(() => {
+    p.onDisconnect.addListener(() => {
       void chrome.runtime.lastError; // panel closed or another tab active
+      if (port !== p) return; // an old port we already replaced
       port = null;
       panelOpen = false;
       kick();
@@ -309,6 +312,12 @@
       port.postMessage({ type: 'levels', suspended: !running(), streams });
       postedStreams = streams.length > 0;
     } catch {
+      // Dead port: close it on our side too and open a new one next tick.
+      try {
+        port.disconnect();
+      } catch {
+        // already gone
+      }
       port = null;
     }
   }
@@ -460,24 +469,30 @@
     const now = performance.now();
     const fs = fullscreenElement();
     for (const e of entries.values()) {
-      e.meters.forEach((m, i) => D.stepChannel(m, e.raw[i], now));
-      // In fullscreen only the fullscreen element is rendered, so the
-      // meter has to live inside it.
-      let parent = document.documentElement;
-      if (fs) parent = fs !== e.video && fs.contains(e.video) ? fs : null;
-      const rect = parent && e.hasAudio ? visibleContentRect(e.video) : null;
-      if (!rect) {
-        hideOverlay(e);
-        continue;
+      try {
+        e.meters.forEach((m, i) => D.stepChannel(m, e.raw[i], now));
+        // In fullscreen only the fullscreen element is rendered, so the
+        // meter has to live inside it.
+        let parent = document.documentElement;
+        if (fs) parent = fs !== e.video && fs.contains(e.video) ? fs : null;
+        const rect = parent && e.hasAudio ? visibleContentRect(e.video) : null;
+        if (!rect) {
+          hideOverlay(e);
+          continue;
+        }
+        if (!e.overlay) e.overlay = createOverlay();
+        if (e.overlay.host.parentNode !== parent) parent.appendChild(e.overlay.host);
+        drawOverlay(e, rect, now);
+      } catch (err) {
+        report(err);
       }
-      if (!e.overlay) e.overlay = createOverlay();
-      if (e.overlay.host.parentNode !== parent) parent.appendChild(e.overlay.host);
-      drawOverlay(e, rect, now);
     }
     if (entries.size) rafId = requestAnimationFrame(frame);
   }
 
   // ----------------------------------------------------------------- loop
+
+  let lastError = '';
 
   function tick() {
     tickTimer = 0;
@@ -490,12 +505,33 @@
       teardown(); // nobody watching: release the audio (a message restarts it)
       return;
     }
-    syncEntries();
-    for (const e of entries.values()) measure(e);
-    postLevels();
-    if (overlayOn !== true) for (const e of entries.values()) hideOverlay(e);
-    else if (entries.size && !rafId) rafId = requestAnimationFrame(frame);
-    tickTimer = setTimeout(tick, videos.length ? MEASURE_MS : IDLE_POLL_MS);
+    try {
+      syncEntries();
+      for (const e of entries.values()) {
+        try {
+          measure(e);
+        } catch (err) {
+          report(err); // one bad player must not stop the others
+          e.raw = [null, null];
+        }
+      }
+      postLevels();
+      if (overlayOn !== true) for (const e of entries.values()) hideOverlay(e);
+      else if (entries.size && !rafId) rafId = requestAnimationFrame(frame);
+    } catch (err) {
+      report(err);
+    } finally {
+      // An exception must never stop the loop: the meter over the video would
+      // keep drawing the last reading while the panel stopped getting data.
+      if (!dead && !tickTimer) tickTimer = setTimeout(tick, videos.length ? MEASURE_MS : IDLE_POLL_MS);
+    }
+  }
+
+  function report(err) {
+    const text = String((err && err.stack) || err);
+    if (text === lastError) return; // the same error 20 times per second is noise
+    lastError = text;
+    console.warn('[Decibar]', err);
   }
 
   function kick() {
@@ -547,10 +583,12 @@
 
   chrome.runtime.onMessage.addListener((msg) => {
     if (!msg || dead) return;
-    // The panel announces when it opens or when this tab becomes active.
+    // The panel announces when it opens, when this tab becomes active, and
+    // every few seconds after that (so a lost connection comes back).
     if (msg.type === 'decibar-hello') {
+      const wasOpen = panelOpen && port;
       panelOpen = true;
-      kick();
+      if (!wasOpen) kick();
     }
     // Shortcut or panel checkbox switched the meter for this tab.
     if (msg.type === 'decibar-overlay') {

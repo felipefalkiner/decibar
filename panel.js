@@ -107,9 +107,11 @@ function placeStrips() {
   emptyEl.hidden = list.length > 0;
 }
 
-function removeStream(id) {
+// Removes a stream, unless another port (a newer connection from the same
+// frame) has taken it over.
+function removeStream(id, port) {
   const s = streams.get(id);
-  if (!s) return;
+  if (!s || s.port !== port) return;
   s.strip.el.remove();
   streams.delete(id);
 }
@@ -140,10 +142,11 @@ function onLevels(port, msg) {
     s.paused = m.paused;
     s.suspended = msg.suspended;
     s.raw = [m.l, m.r];
+    s.port = port;
     s.at = now;
     if (rec) accumulate(m);
   }
-  for (const id of port.ids) if (!seen.has(id)) removeStream(id);
+  for (const id of port.ids) if (!seen.has(id)) removeStream(id, port);
   const removed = [...port.ids].some((id) => !seen.has(id));
   port.ids = seen;
   if (added || removed) placeStrips();
@@ -153,7 +156,7 @@ function onLevels(port, msg) {
 
 function dropPort(port) {
   ports.delete(port);
-  for (const id of port.ids) removeStream(id);
+  for (const id of port.ids) removeStream(id, port);
   placeStrips();
 }
 
@@ -165,8 +168,12 @@ chrome.runtime.onConnect.addListener((port) => {
     return;
   }
   port.ids = new Set();
+  port.at = performance.now();
   ports.add(port);
-  port.onMessage.addListener((msg) => onLevels(port, msg));
+  port.onMessage.addListener((msg) => {
+    port.at = performance.now();
+    onLevels(port, msg);
+  });
   port.onDisconnect.addListener(() => dropPort(port));
 });
 
@@ -188,6 +195,23 @@ function setActiveTab(tabId) {
   if (tabId != null) chrome.tabs.sendMessage(tabId, { type: 'decibar-hello' }).catch(() => {});
   showTabOverlay();
 }
+
+// Keep-alive: say hello to the active tab every few seconds, so a frame that
+// lost its connection (or never got the first hello) starts sending again,
+// and drop connections that went quiet, so no frozen strip stays behind.
+const HELLO_MS = 2000;
+const QUIET_MS = 3000;
+setInterval(() => {
+  if (activeTabId == null) return;
+  chrome.tabs.sendMessage(activeTabId, { type: 'decibar-hello' }).catch(() => {});
+  const now = performance.now();
+  for (const port of [...ports]) {
+    if (now - port.at > QUIET_MS) {
+      port.disconnect(); // does not fire onDisconnect on this side
+      dropPort(port);
+    }
+  }
+}, HELLO_MS);
 
 chrome.tabs.onActivated.addListener((info) => {
   if (info.windowId === windowId) setActiveTab(info.tabId);
