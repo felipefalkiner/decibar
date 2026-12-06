@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Decibar</title>
+  <link rel="stylesheet" href="panel.css">
+</head>
+<body>
+  <header>
+    <h1>Audio mixer</h1>
+    <div class="controls">
+      <label class="check"><input type="checkbox" id="overlay"> Meter on videos</label>
+      <label>Side
+        <select id="side">
+          <option value="right">right</option>
+          <option value="left">left</option>
+        </select>
+      </label>
+      <label>Size
+        <select id="size">
+          <option value="s">thin</option>
+          <option value="m">medium</option>
+          <option value="l">wide</option>
+        </select>
+      </label>
+    </div>
+    <div class="rec">
+      <button id="rec" type="button"><span class="dot"></span><span id="recText">Record report</span></button>
+      <button id="last" type="button" hidden>Last report</button>
+    </div>
+    <p id="recHint" hidden>Keep the panel open while recording.</p>
+  </header>
+
+  <p id="notice" hidden>
+    Chrome is holding back audio from a player until you interact with it.
+    Click once on the players marked <b>click the player</b>.
+  </p>
+
+  <main id="strips"></main>
+
+  <p id="empty">
+    No video with audio in this tab.<br>
+    <span>Meters appear when a player starts playing.</span>
+  </p>
+
+  <script src="meter.js"></script>
+  <script src="panel.js"></script>
+</body>
+</html>

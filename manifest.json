@@ -1,0 +1,42 @@
+{
+  "manifest_version": 3,
+  "name": "Decibar",
+  "version": "0.2.0",
+  "description": "Audio level meter (dB) for every video player on the page, even when muted, in the style of the OBS mixer.",
+  "permissions": ["storage", "unlimitedStorage", "sidePanel"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Decibar: open the mixer",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "side_panel": {
+    "default_path": "panel.html"
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "commands": {
+    "toggle-overlay": {
+      "suggested_key": { "default": "Alt+Shift+M" },
+      "description": "Show or hide the meter on videos"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "all_frames": true,
+      "js": ["meter.js", "content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

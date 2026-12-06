@@ -1,0 +1,9 @@
+# Packed extension builds and their private signing key
+*.crx
+*.pem
+*.zip
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini

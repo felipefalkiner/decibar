@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Decibar: audio report</title>
+  <link rel="stylesheet" href="report.css">
+</head>
+<body>
+  <div class="bar">
+    <button id="download" type="button">Download PNG</button>
+    <button id="copy" type="button">Copy image</button>
+    <span id="status" role="status"></span>
+  </div>
+  <div id="wrap">
+    <canvas id="chart"></canvas>
+    <canvas id="hover"></canvas>
+    <div id="tip" hidden></div>
+  </div>
+  <p id="none" hidden>No report recorded yet. Use <b>Record report</b> in the Decibar panel.</p>
+  <script src="report.js"></script>
+</body>
+</html>
