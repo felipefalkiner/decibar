@@ -172,6 +172,49 @@ select {
 .strip .peak.hot { color: #ff6b6b; }
 .strip .rms { color: var(--dim); font-size: 10px; }
 
+.strip .loud {
+  padding: 3px 5px 6px;
+  border-top: 1px solid #1b1c22;
+  text-align: center;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.strip .lufs { font-weight: 600; font-size: 11px; }
+.strip .mono { color: var(--dim); }
+.strip .mono.warn { color: #ff6b6b; font-weight: 600; }
+
+/* Phase correlation: -1 (left) to +1 (right), marker at the current value. */
+.strip .corr {
+  position: relative;
+  height: 6px;
+  margin-top: 4px;
+  border-radius: 3px;
+  background: linear-gradient(to right, #7f2626 0 50%, #267f26 50% 100%);
+}
+
+.strip .corr .mid {
+  position: absolute;
+  left: 50%;
+  top: -1px;
+  bottom: -1px;
+  width: 1px;
+  background: #9a9ca8;
+}
+
+.strip .corr .mark {
+  position: absolute;
+  top: -2px;
+  width: 3px;
+  height: 10px;
+  margin-left: -1.5px;
+  border-radius: 1px;
+  background: #fff;
+}
+
+.strip .corr.off .mark { display: none; }
+.strip .corr.bad .mark { background: #ff4c4c; }
+
 .strip.paused canvas { opacity: 0.45; }
 
 #empty {

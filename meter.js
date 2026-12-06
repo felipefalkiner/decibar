@@ -34,6 +34,30 @@ var Decibar = (() => {
     return { peak, pow: sum / buf.length };
   }
 
+  // Mean of L·R over two aligned blocks. With the mean powers of L and R it
+  // gives the phase correlation: +1 identical, 0 unrelated, -1 inverted.
+  function cross(l, r) {
+    let sum = 0;
+    for (let i = 0; i < l.length; i++) sum += l[i] * r[i];
+    return sum / l.length;
+  }
+
+  // Mean power of the mono mixdown (L+R)/2.
+  function monoPow(l, r) {
+    let sum = 0;
+    for (let i = 0; i < l.length; i++) {
+      const m = (l[i] + r[i]) / 2;
+      sum += m * m;
+    }
+    return sum / l.length;
+  }
+
+  // Phase correlation from summed L·R and channel powers; null in silence.
+  function correlation(lr, powL, powR) {
+    const d = Math.sqrt(powL * powR);
+    return d > 1e-10 ? Math.max(-1, Math.min(1, lr / d)) : null;
+  }
+
   // On-screen state of a channel: slowly decaying peak, held peak and RMS.
   function createChannel() {
     return { peak: -Infinity, hold: -Infinity, holdAt: 0, pow: 0, t: 0 };
@@ -125,6 +149,9 @@ var Decibar = (() => {
     toDb,
     powToDb,
     analyse,
+    cross,
+    monoPow,
+    correlation,
     createChannel,
     stepChannel,
     rmsDb,

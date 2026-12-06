@@ -5,7 +5,8 @@ video player on the page, **even when the player is muted**, in the style of the
 
 - **Meter over the video**: L/R bars on the edge of each player.
 - **Side-panel mixer**: click the extension icon to open one
-  strip per player, with the channel name, held peak and RMS.
+  strip per player, with the channel name, held peak, RMS, live loudness
+  (LUFS) and a mono check (phase).
 - **Report**: record a stretch and generate an image with a loudness chart
   (LUFS) of each stream over time and a summary table.
 
@@ -36,6 +37,25 @@ Two quirks of `captureStream()` in Chrome (verified) that the code works around:
   colored line at the top is the held peak (1.5 s).
 - In the panel: big number = held peak, RMS below it.
 
+## Loudness and mono check
+
+Below the meter, each strip shows:
+
+- **LUFS**: short-term loudness (3 s). This is the measure to compare how
+  loud streams sound; peak and RMS are for clipping.
+- **Mono**: loudness of the L+R mixdown minus the stereo loudness, also over
+  3 s. 0 means identical channels (a voice in the center); about -3 means
+  unrelated channels (wide stereo). It turns red at -6 LU or lower: the channels
+  are cancelling each other.
+- **Correlation bar**: phase correlation between L and R over 1 s, from -1
+  (left) to +1 (right). The marker turns red below 0.
+
+Why it matters: if one channel of a stream has its phase inverted (a mixer
+channel with the phase button on, for example), stereo still sounds almost
+normal, but whoever listens in mono (many phones) loses everything that is in
+the center, usually the voice. The mono check catches that while the stream
+is on.
+
 ## Report
 
 In the panel, **Record report** starts storing one sample every 250 ms per
@@ -47,8 +67,10 @@ stream; **Stop and generate** opens the report in a tab, with **Download PNG** a
 - Curve: short-term loudness (3 s), in approximate LUFS (ITU-R BS.1770
   K-weighting done with `BiquadFilter`).
 - Table: integrated loudness (gates at -70 LUFS and -10 LU), difference from the
-  loudest stream, max peak, time above -1 dBFS, time in silence
-  (below -60 LUFS) and time measured.
+  loudest stream, worst mono drop (lowest mono minus stereo short-term
+  loudness), time out of phase (negative correlation), max peak, time above
+  -1 dBFS, time in silence (below -60 LUFS) and time measured.
+- Streams whose mono drops 6 LU or more also get their mono curve, dashed.
 - Streams are identified by channel name: if the page reloads in the
   middle of the recording, the stream stays on the same line.
 - Keep the panel open while recording. The report is saved every 15 s;

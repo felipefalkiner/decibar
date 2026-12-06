@@ -78,6 +78,10 @@
     quiet: (t) => -33 + 2 * Math.sin(t / 700),
   };
   const env = PROFILES[profile] || PROFILES.music;
+  // L/R correlation of the synthetic signal: ~0.6 for stereo music, ~0.95 for
+  // a voice in the center, negative for a channel with inverted phase.
+  const phase = Number(q.get('phase') || 0.6);
+  let common = null;
   let seed = hue + 1;
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const channelOf = new WeakMap();
@@ -88,13 +92,19 @@
     channelOf.set(a, made++ % 2); // created as L, R, then K-weighted L, R
     return a;
   };
+  const gauss = () => (rnd() + rnd() + rnd() + rnd() - 2) * 1.732; // ~unit variance
   AnalyserNode.prototype.getFloatTimeDomainData = function (buf) {
     const ch = channelOf.get(this) || 0;
     const t = performance.now();
     const rms = Math.pow(10, (env(t) - ch * 1.5) / 20);
+    // L is read first: it draws the shared part that R mixes in.
+    if (ch === 0 || !common || common.length !== buf.length) {
+      common = new Float32Array(buf.length);
+      for (let i = 0; i < buf.length; i++) common[i] = gauss();
+    }
+    const own = Math.sqrt(Math.max(0, 1 - phase * phase));
     for (let i = 0; i < buf.length; i++) {
-      // Sum of uniforms ~ gaussian, unit variance; occasional transients.
-      const n = (rnd() + rnd() + rnd() + rnd() - 2) * 1.732;
+      const n = ch === 0 ? common[i] : phase * common[i] + own * gauss();
       buf[i] = Math.max(-1, Math.min(1, n * rms * (rnd() < 0.0005 ? 1.6 : 1)));
     }
   };

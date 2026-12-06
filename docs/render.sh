@@ -25,4 +25,4 @@ render() { # size  output  page
 }
 
 render 1280,800 meters.png "demo.html"
-render 1280,862 report.png "frame.html?page=report.html&stub=report-stub.js"
+render 1280,880 report.png "frame.html?page=report.html&stub=report-stub.js"

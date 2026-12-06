@@ -6,6 +6,10 @@
 const D = Decibar;
 const STALE_MS = 400; // a reading older than this counts as silence
 const TEXT_MS = 100; // update the numbers 10x per second
+const LOUD_MS = 3000; // live loudness: short-term window (3 s), as in the report
+const CORR_MS = 1000; // phase correlation window
+const MONO_WARN_LU = -6; // mono this much quieter than stereo: phase trouble
+const SILENT_LUFS = -60; // below this, mono and correlation mean nothing
 
 const stripsEl = document.getElementById('strips');
 const emptyEl = document.getElementById('empty');
@@ -66,7 +70,15 @@ function createStrip(s) {
     '<div class="name"><span></span></div>' +
     '<div class="tags"></div>' +
     '<canvas></canvas>' +
-    '<div class="read"><div class="peak">-∞</div><div class="rms">RMS -∞</div></div>';
+    '<div class="read"><div class="peak">-∞</div><div class="rms">RMS -∞</div></div>' +
+    '<div class="loud">' +
+    '<div class="lufs" title="Short-term loudness (3 s)">LUFS —</div>' +
+    '<div class="mono" title="Loudness of the mono mixdown (L+R) minus the stereo loudness. ' +
+    '0 for identical channels, about -3 for unrelated ones; much lower means the channels ' +
+    'cancel out (inverted phase)">Mono —</div>' +
+    '<div class="corr" title="Phase correlation between L and R (1 s): +1 identical, 0 unrelated, -1 inverted">' +
+    '<span class="mid"></span><span class="mark"></span></div>' +
+    '</div>';
   const canvas = el.querySelector('canvas');
   const strip = {
     el,
@@ -76,6 +88,10 @@ function createStrip(s) {
     g: canvas.getContext('2d'),
     peak: el.querySelector('.peak'),
     rms: el.querySelector('.rms'),
+    lufs: el.querySelector('.lufs'),
+    mono: el.querySelector('.mono'),
+    corr: el.querySelector('.corr'),
+    mark: el.querySelector('.corr .mark'),
     w: 0,
     h: 0,
   };
@@ -132,6 +148,7 @@ function onLevels(port, msg) {
         frameId: port.sender.frameId || 0,
         seq: seq++,
         meters: [D.createChannel(), D.createChannel()],
+        hist: [], // recent readings for loudness, mono and correlation
       };
       createStrip(s);
       streams.set(m.id, s);
@@ -144,6 +161,10 @@ function onLevels(port, msg) {
     s.raw = [m.l, m.r];
     s.port = port;
     s.at = now;
+    if (m.l && m.r) {
+      s.hist.push({ t: now, kp: m.l.kpow + m.r.kpow, km: 2 * (m.kmono || 0), lr: m.lr || 0, pl: m.l.pow, pr: m.r.pow });
+      while (s.hist.length && now - s.hist[0].t > LOUD_MS) s.hist.shift();
+    }
     if (rec) accumulate(m);
   }
   for (const id of port.ids) if (!seen.has(id)) removeStream(id, port);
@@ -225,7 +246,8 @@ chrome.tabs.onActivated.addListener((info) => {
 })();
 
 // ---------------------------------------------------------------- recording
-// One sample every 250 ms per stream: loudness (LUFS) and peak (dBFS).
+// One sample every 250 ms per stream: loudness (LUFS), peak (dBFS), loudness
+// of the mono mixdown (LUFS) and phase correlation.
 // The report is saved to storage every 15 s, so an interrupted recording
 // (panel closed) can still be opened from "Last report".
 
@@ -245,12 +267,16 @@ const round1 = (x) => Math.round(Math.max(FLOOR_DB, x) * 10) / 10;
 function accumulate(m) {
   let a = rec.acc.get(m.label);
   if (!a) {
-    a = { peak: 0, kpow: 0, n: 0 };
+    a = { peak: 0, kpow: 0, kmono: 0, lr: 0, pl: 0, pr: 0, n: 0 };
     rec.acc.set(m.label, a);
   }
   if (!m.l || !m.r) return; // audio suspended: no reading
   a.peak = Math.max(a.peak, m.l.peak, m.r.peak);
   a.kpow += m.l.kpow + m.r.kpow;
+  a.kmono += 2 * (m.kmono || 0); // mono mixdown on both speakers
+  a.lr += m.lr || 0;
+  a.pl += m.l.pow;
+  a.pr += m.r.pow;
   a.n++;
 }
 
@@ -258,21 +284,22 @@ function flushBuckets() {
   const target = Math.floor((Date.now() - rec.start) / BUCKET_MS);
   while (rec.n < target) {
     for (const label of rec.acc.keys()) {
-      if (!rec.streams.has(label)) rec.streams.set(label, { label, first: rec.n, loud: [], peak: [] });
+      if (!rec.streams.has(label)) {
+        rec.streams.set(label, { label, first: rec.n, loud: [], peak: [], mono: [], corr: [] });
+      }
     }
     for (const s of rec.streams.values()) {
       const idx = rec.n - s.first;
-      while (s.loud.length < idx) {
-        s.loud.push(null);
-        s.peak.push(null);
-      }
+      while (s.loud.length < idx) pushEmpty(s);
       const a = rec.acc.get(s.label);
       if (a && a.n) {
         s.loud.push(round1(D.lufs(a.kpow / a.n)));
         s.peak.push(round1(D.toDb(a.peak)));
+        s.mono.push(round1(D.lufs(a.kmono / a.n)));
+        const corr = D.correlation(a.lr, a.pl, a.pr);
+        s.corr.push(corr === null ? null : Math.round(corr * 100) / 100);
       } else {
-        s.loud.push(null);
-        s.peak.push(null);
+        pushEmpty(s);
       }
     }
     rec.acc.clear();
@@ -280,9 +307,17 @@ function flushBuckets() {
   }
 }
 
+function pushEmpty(s) {
+  s.loud.push(null);
+  s.peak.push(null);
+  s.mono.push(null);
+  s.corr.push(null);
+}
+
 function reportData(partial) {
   return {
-    version: 1,
+    version: 2, // 2 adds mono and corr
+
     start: rec.start,
     bucketMs: BUCKET_MS,
     buckets: rec.n,
@@ -382,6 +417,47 @@ function updateText(s) {
   const html = tags.join(' · ');
   if (st.tags.innerHTML !== html) st.tags.innerHTML = html;
   st.el.classList.toggle('paused', !!s.paused);
+  updateLoudness(s);
+}
+
+// Live loudness (3 s), mono vs stereo and phase correlation (1 s).
+// Readings older than STALE_MS do not count: no data shows as "—".
+function updateLoudness(s) {
+  const st = s.strip;
+  const now = performance.now();
+  const fresh = s.at && now - s.at < STALE_MS;
+  let kp = 0;
+  let km = 0;
+  let n = 0;
+  let lr = 0;
+  let pl = 0;
+  let pr = 0;
+  if (fresh) {
+    for (const h of s.hist) {
+      kp += h.kp;
+      km += h.km;
+      n++;
+      if (now - h.t <= CORR_MS) {
+        lr += h.lr;
+        pl += h.pl;
+        pr += h.pr;
+      }
+    }
+  }
+  const lufs = n ? D.lufs(kp / n) : -Infinity;
+  const audible = lufs > SILENT_LUFS;
+  st.lufs.textContent = `LUFS ${audible ? lufs.toFixed(1) : '—'}`;
+  // Mono minus stereo: 0 for identical channels, -∞ when they cancel fully.
+  const mono = audible ? (km > 0 ? 10 * Math.log10(km / kp) : -Infinity) : null;
+  let monoText = '—';
+  if (mono !== null) monoText = mono > -100 ? `${mono > -0.05 ? '0.0' : mono.toFixed(1)} LU` : '-∞';
+  st.mono.textContent = `Mono ${monoText}`;
+  st.mono.classList.toggle('warn', mono !== null && mono <= MONO_WARN_LU);
+  const corr = audible ? D.correlation(lr, pl, pr) : null;
+  st.corr.classList.toggle('off', corr === null);
+  st.corr.classList.toggle('bad', corr !== null && corr < 0);
+  if (corr !== null) st.mark.style.left = `${((corr + 1) / 2) * 100}%`;
+  st.corr.dataset.v = corr === null ? '' : corr.toFixed(2);
 }
 
 function render() {

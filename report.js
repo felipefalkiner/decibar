@@ -9,11 +9,14 @@ const SURFACE = '#191919';
 const TEXT = '#efefef';
 const TEXT2 = '#9c9c9c';
 const GRID = '#2c2c2c';
+const ALARM = '#ff6b6b'; // as the panel's warnings
+const MONO_WARN_LU = -6; // same threshold as the panel
 // Categorical palette (dark mode), in fixed order; validated on the #191919 background.
 const COLORS = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263'];
 const SHORT_TERM_BUCKETS = 12; // 3 s with 250 ms samples
 const SILENCE_LUFS = -60;
 const CLIP_DBFS = -1;
+
 const FONT = 'system-ui, "Segoe UI", sans-serif';
 
 const nf1 = new Intl.NumberFormat('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
@@ -43,11 +46,12 @@ function duration(ms) {
 // --------------------------------------------------------------- analysis
 
 // Short-term loudness (3 s window), aligned to the global index.
-function shortTerm(s, n) {
+// key: 'loud' (stereo) or 'mono' (mono mixdown).
+function shortTerm(s, n, key = 'loud') {
   const out = new Array(n).fill(null);
   let sum = 0;
   let count = 0;
-  const vals = s.loud;
+  const vals = s[key] || [];
   for (let j = 0; j < vals.length; j++) {
     if (vals[j] !== null) {
       sum += powOf(vals[j]);
@@ -64,21 +68,42 @@ function shortTerm(s, n) {
   return out;
 }
 
+const meanLufs = (arr) => lufsOf(arr.reduce((acc, v) => acc + powOf(v), 0) / arr.length);
+
+// Gate of BS.1770 integrated loudness: blocks above -70 LUFS and above the
+// mean of those minus 10 LU. Returns the threshold (or null with no audio).
+function gateOf(vals) {
+  const abs = vals.filter((v) => v !== null && v > -70);
+  if (!abs.length) return null;
+  return Math.max(-70, meanLufs(abs) - 10);
+}
+
 // Integrated loudness with the two BS.1770 gates (-70 LUFS and -10 LU).
 function integrated(vals) {
-  const abs = vals.filter((v) => v !== null && v > -70);
-  if (!abs.length) return -Infinity;
-  const mean = (arr) => lufsOf(arr.reduce((acc, v) => acc + powOf(v), 0) / arr.length);
-  const rel = mean(abs) - 10;
-  const gated = abs.filter((v) => v > rel);
-  return gated.length ? mean(gated) : -Infinity;
+  const gate = gateOf(vals);
+  if (gate === null) return -Infinity;
+  const gated = vals.filter((v) => v !== null && v > gate);
+  return gated.length ? meanLufs(gated) : -Infinity;
 }
 
 function summarize(s, bucketMs) {
   const present = s.loud.filter((v) => v !== null).length;
   const peaks = s.peak.filter((v) => v !== null);
+  const stereo = integrated(s.loud);
+  // Out of phase: share of audible blocks with negative L/R correlation.
+  let audible = 0;
+  let inverted = 0;
+  if (s.corr) {
+    s.loud.forEach((v, i) => {
+      const c = s.corr[i];
+      if (v === null || v < SILENCE_LUFS || c === null || c === undefined) return;
+      audible++;
+      if (c < 0) inverted++;
+    });
+  }
   return {
-    integrated: integrated(s.loud),
+    integrated: stereo,
+    phase: s.corr && audible ? inverted / audible : null,
     maxPeak: peaks.length ? Math.max(...peaks) : -Infinity,
     clip: present ? peaks.filter((v) => v > CLIP_DBFS).length / present : 0,
     silence: present ? s.loud.filter((v) => v !== null && v < SILENCE_LUFS).length / present : 0,
@@ -101,6 +126,12 @@ function text(g, str, x, y, { size = 14, weight = 400, color = TEXT, align = 'le
   g.fillText(str, x, y);
 }
 
+function fmtMono(v) {
+  if (v === null) return '—';
+  if (v < -40) return '< -40 LU'; // the channels cancel almost completely
+  return Math.abs(v) < 0.05 ? '0.0 LU' : `${nf1.format(v)} LU`;
+}
+
 function fmtLufs(v) {
   return v > -100 ? `${nf1.format(v)} LUFS` : '—';
 }
@@ -115,6 +146,27 @@ function render(report) {
     st: shortTerm(s, n),
     sum: summarize(s, bms),
   }));
+  // Worst mono drop: the lowest (mono − stereo) short-term loudness over the
+  // recording, where there is audio. An average would hide a problem that
+  // lasts only part of the time. Reports before version 2 have no mono.
+  for (const s of streams) {
+    s.sum.mono = null;
+    s.monoSt = null;
+    if (!s.mono) continue;
+    const mono = shortTerm(s, n, 'mono');
+    let worst = Infinity;
+    for (let i = 0; i < n; i++) {
+      const st = s.st[i];
+      if (st === null || mono[i] === null || st < SILENCE_LUFS) continue;
+      worst = Math.min(worst, mono[i] - st);
+    }
+    if (worst === Infinity) continue;
+    s.sum.mono = worst;
+    // The mono curve (dashed) only where it diverges: otherwise it would
+    // just shadow the stereo line.
+    if (worst <= MONO_WARN_LU) s.monoSt = mono;
+  }
+  const anyMono = streams.some((s) => s.monoSt);
   const direct = streams.length <= 4; // direct labels only with up to 4 lines
 
   // Y-axis range from normal audio (excluding silences), in steps of 5 LU.
@@ -142,7 +194,7 @@ function render(report) {
   const tableTop = chartBottom + 72;
   const rowH = 36;
   const noteY = tableTop + rowH * (streams.length + 1) + 40;
-  const H = noteY + 40 + PAD / 2;
+  const H = noteY + 58 + PAD / 2;
 
   const canvas = document.getElementById('chart');
   canvas.width = W * SCALE;
@@ -164,8 +216,8 @@ function render(report) {
     { size: 16, color: TEXT2 },
   );
 
-  // Legend (always present with 2+ streams).
-  if (streams.length > 1) {
+  // Legend (always present with 2+ streams or a mono curve).
+  if (streams.length > 1 || anyMono) {
     let lx = PAD;
     for (const s of streams) {
       g.strokeStyle = s.color;
@@ -178,6 +230,17 @@ function render(report) {
       text(g, s.label, lx + 28, legendY, { size: 14 });
       g.font = `400 14px ${FONT}`;
       lx += 28 + g.measureText(s.label).width + 28;
+    }
+    if (anyMono) {
+      g.strokeStyle = TEXT2;
+      g.lineWidth = 2;
+      g.setLineDash([6, 5]);
+      g.beginPath();
+      g.moveTo(lx, legendY - 5);
+      g.lineTo(lx + 24, legendY - 5);
+      g.stroke();
+      g.setLineDash([]);
+      text(g, `mono mixdown (streams where it drops ${-MONO_WARN_LU} LU or more)`, lx + 32, legendY, { size: 14, color: TEXT2 });
     }
   }
 
@@ -208,10 +271,10 @@ function render(report) {
   // Lines: power-averaged per pixel column when there are more samples
   // than pixels; gaps (stream absent) break the line.
   const xOfIdx = (i) => x0 + ((i + 0.5) / n) * plotW;
-  for (const s of streams) {
+  const drawCurve = (vals, color, dashed) => {
     const pts = [];
     if (n <= plotW * 2) {
-      for (let i = 0; i < n; i++) pts.push(s.st[i] === null ? null : [xOfIdx(i), yOf(s.st[i])]);
+      for (let i = 0; i < n; i++) pts.push(vals[i] === null ? null : [xOfIdx(i), yOf(vals[i])]);
     } else {
       for (let c = 0; c < plotW; c++) {
         const a = Math.floor((c * n) / plotW);
@@ -219,16 +282,17 @@ function render(report) {
         let sum = 0;
         let cnt = 0;
         for (let i = a; i < b; i++) {
-          if (s.st[i] !== null) {
-            sum += powOf(s.st[i]);
+          if (vals[i] !== null) {
+            sum += powOf(vals[i]);
             cnt++;
           }
         }
         pts.push(cnt ? [x0 + c + 0.5, yOf(lufsOf(sum / cnt))] : null);
       }
     }
-    g.strokeStyle = s.color;
-    g.lineWidth = 2;
+    g.strokeStyle = color;
+    g.lineWidth = dashed ? 1.5 : 2;
+    g.setLineDash(dashed ? [6, 5] : []);
     g.lineJoin = 'round';
     g.lineCap = 'round';
     g.beginPath();
@@ -243,6 +307,11 @@ function render(report) {
       pen = true;
     }
     g.stroke();
+    g.setLineDash([]);
+  };
+  for (const s of streams) if (s.monoSt) drawCurve(s.monoSt, s.color, true);
+  for (const s of streams) {
+    drawCurve(s.st, s.color, false);
     let last = -1;
     for (let i = n - 1; i >= 0; i--) {
       if (s.st[i] !== null) {
@@ -295,11 +364,13 @@ function render(report) {
   const loudest = Math.max(...streams.map((s) => s.sum.integrated));
   const cols = [
     { title: 'Stream', x: PAD, align: 'left' },
-    { title: 'Integrated loudness', x: PAD + 470, align: 'right' },
-    { title: 'Difference from loudest', x: PAD + 700, align: 'right' },
-    { title: 'Max peak', x: PAD + 880, align: 'right' },
-    { title: `Above ${CLIP_DBFS} dBFS`, x: PAD + 1070, align: 'right' },
-    { title: 'Silence', x: PAD + 1220, align: 'right' },
+    { title: 'Integrated loudness', x: PAD + 340, align: 'right' },
+    { title: 'Difference from loudest', x: PAD + 530, align: 'right' },
+    { title: 'Worst mono drop', x: PAD + 670, align: 'right' },
+    { title: 'Out of phase', x: PAD + 800, align: 'right' },
+    { title: 'Max peak', x: PAD + 930, align: 'right' },
+    { title: `Above ${CLIP_DBFS} dBFS`, x: PAD + 1080, align: 'right' },
+    { title: 'Silence', x: PAD + 1200, align: 'right' },
     { title: 'Time measured', x: W - PAD, align: 'right' },
   ];
   for (const c of cols) text(g, c.title, c.x, tableTop, { size: 13, color: TEXT2, align: c.align });
@@ -317,14 +388,19 @@ function render(report) {
       s.label,
       fmtLufs(d.integrated),
       diff === null ? '—' : Math.abs(diff) < 0.05 ? 'loudest' : `${nf1.format(diff)} LU`,
+      fmtMono(d.mono),
+      d.phase === null ? '—' : pct.format(d.phase),
       d.maxPeak > -100 ? `${nf1.format(d.maxPeak)} dBFS` : '—',
       pct.format(d.clip),
       pct.format(d.silence),
       duration(d.measured),
     ];
+    // Mono far below stereo, or channels out of phase for a while: red.
+    const alarm = [false, false, false, d.mono !== null && d.mono <= MONO_WARN_LU, d.phase !== null && d.phase >= 0.05];
     cells.forEach((v, k) => {
       const c = cols[k];
-      text(g, v, k === 0 ? c.x + 20 : c.x, y, { size: 15, weight: k <= 1 ? 600 : 400, align: c.align });
+      const color = alarm[k] ? ALARM : TEXT;
+      text(g, v, k === 0 ? c.x + 20 : c.x, y, { size: 15, weight: k <= 1 || alarm[k] ? 600 : 400, align: c.align, color });
     });
     g.fillStyle = '#262626';
     g.fillRect(PAD, y + 12, W - PAD * 2, 1);
@@ -340,9 +416,18 @@ function render(report) {
   );
   text(
     g,
-    'Measured on each stream\'s audio, regardless of the player\'s volume and mute. Generated by Decibar.',
+    'Worst mono drop: lowest short-term loudness of the L+R mixdown minus the stereo one (0 for identical channels, ' +
+      'about -3 for unrelated ones; far lower means they cancel out, as on a phone speaker). ' +
+      'Out of phase: time with negative L/R correlation.',
     PAD,
     noteY + 18,
+    { size: 12, color: TEXT2 },
+  );
+  text(
+    g,
+    'Measured on each stream\'s audio, regardless of the player\'s volume and mute. Generated by Decibar.',
+    PAD,
+    noteY + 36,
     { size: 12, color: TEXT2 },
   );
 

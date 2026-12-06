@@ -42,7 +42,8 @@
   const videos = document.getElementsByTagName('video'); // live collection
   const entries = new Map(); // video -> entry
   const playingSince = new Map(); // video -> when it started playing (no entry yet)
-  const buf = new Float32Array(FFT_SIZE);
+  const bufL = new Float32Array(FFT_SIZE);
+  const bufR = new Float32Array(FFT_SIZE);
 
   const alive = () => {
     try {
@@ -109,6 +110,8 @@
       source: null,
       hasAudio: false,
       raw: [null, null],
+      lr: 0,
+      kmono: 0,
       meters: [D.createChannel(), D.createChannel()],
       overlay: null,
       zeroSince: 0, // since when the capture has delivered only zeros
@@ -169,13 +172,18 @@
   function measure(e) {
     if (!e.source || !running()) {
       e.raw = [null, null];
+      e.lr = 0;
+      e.kmono = 0;
       return;
     }
-    e.raw = e.analysers.map((a, i) => {
-      const r = D.analyse(a, buf);
-      r.kpow = D.analyse(e.kAnalysers[i], buf).pow; // K-weighted power
-      return r;
-    });
+    // Both channels are read in the same task, so the two blocks line up
+    // sample by sample: that is what the L/R products below rely on.
+    e.raw = [D.analyse(e.analysers[0], bufL), D.analyse(e.analysers[1], bufR)];
+    e.lr = D.cross(bufL, bufR); // mean of L·R: phase correlation in the panel
+    // K-weighted (loudness): power of each channel and of the mono mixdown.
+    e.raw[0].kpow = D.analyse(e.kAnalysers[0], bufL).pow;
+    e.raw[1].kpow = D.analyse(e.kAnalysers[1], bufR).pow;
+    e.kmono = D.monoPow(bufL, bufR);
     watchdog(e);
   }
 
@@ -307,6 +315,8 @@
       paused: e.video.paused,
       l: e.raw[0],
       r: e.raw[1],
+      lr: e.lr, // mean L·R (raw signal)
+      kmono: e.kmono, // K-weighted power of (L+R)/2
     }));
     try {
       port.postMessage({ type: 'levels', suspended: !running(), streams });
