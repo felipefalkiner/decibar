@@ -12,6 +12,8 @@ video player on the page, **even when the player is muted**, in the style of the
 Works with players in cross-origin iframes (such as `player.twitch.tv`),
 because the content script runs in every frame.
 
+![Meters over four players and the side-panel mixer](docs/images/meters.png)
+
 ## How it measures without listening
 
 Audio is read with `video.captureStream()`, which does not depend on the
@@ -39,6 +41,8 @@ Two quirks of `captureStream()` in Chrome (verified) that the code works around:
 In the panel, **Record report** starts storing one sample every 250 ms per
 stream; **Stop and generate** opens the report in a tab, with **Download PNG** and
 **Copy image**. Hovering over the chart shows each stream's values.
+
+![Report with the loudness of four streams over 20 minutes and the summary table](docs/images/report.png)
 
 - Curve: short-term loudness (3 s), in approximate LUFS (ITU-R BS.1770
   K-weighting done with `BiquadFilter`).
@@ -76,3 +80,16 @@ is off show **OFF** on the extension icon.
 - Cross-origin media without CORS cannot be read; those videos do not appear.
 - When the meter over the video is off in a tab and the panel is not showing
   that tab, the extension releases the audio there and measures nothing.
+
+## Screenshots
+
+The images in [`docs/images`](docs/images) are rendered with headless Chrome
+from the pages in [`docs/`](docs), which run the real `content.js`,
+`panel.html` and `report.js` with a fake `chrome.*`. Headless Chrome captures
+silence, so the players there feed a synthetic signal to the analysers. To
+regenerate them, run `sh docs/render.sh` (needs Node and Chrome; Git Bash on
+Windows).
+
+## License
+
+[MIT](LICENSE)

@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Decibar screenshot</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 1280px; height: 800px; overflow: hidden; }
+  body {
+    background: radial-gradient(ellipse at 25% 0%, #1d2a4a 0%, #0e0f13 60%);
+    color: #efeff1;
+    font-family: "Segoe UI", system-ui, sans-serif;
+  }
+  header { height: 140px; padding: 64px 40px 0; }
+  h1 { margin: 0; font-size: 38px; font-weight: 700; letter-spacing: -0.5px; }
+  h1 b { color: #4cff4c; }
+  p.sub { margin: 8px 0 0; font-size: 19px; color: #a9abb8; }
+  .stage { position: absolute; left: 40px; right: 40px; top: 204px; display: flex; gap: 24px; justify-content: center; }
+  .page {
+    display: grid; gap: 12px; padding: 12px;
+    grid-template-columns: 377px 377px; grid-template-rows: 212px 212px;
+    background: #18181b; border-radius: 10px; box-shadow: 0 20px 60px rgba(0,0,0,.6);
+  }
+  .page iframe { width: 100%; height: 100%; border: 0; border-radius: 4px; background: #000; display: block; }
+  .panel {
+    width: 374px; height: 472px; border: 0; border-radius: 10px;
+    box-shadow: 0 20px 60px rgba(0,0,0,.6); background: #1b1c22;
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>A <b>dB meter</b> on every stream, even muted</h1>
+  <p class="sub">Each player gets its own L/R meter, and the side panel works like the OBS mixer.</p>
+</header>
+<div class="stage">
+  <div class="page">
+    <iframe src="player.html?name=main_stage&hue=215&profile=music&frame=1"></iframe>
+    <iframe src="player.html?name=commentary&hue=330&profile=speech&muted=1&frame=2"></iframe>
+    <iframe src="player.html?name=side_stage&hue=150&profile=quiet&muted=1&frame=3"></iframe>
+    <iframe src="player.html?name=backstage&hue=35&profile=music&muted=1&frame=4"></iframe>
+  </div>
+  <iframe class="panel" id="panel" src="frame.html?page=panel.html&stub=panel-stub.js"></iframe>
+</div>
+<script>
+  // Players connect to the panel as content scripts would; queue until it is up.
+  const panel = document.getElementById('panel');
+  const queue = [];
+  window.__decibarConnect = (port) => {
+    const w = panel.contentWindow;
+    if (w && w.__decibarConnect && w.Decibar) w.__decibarConnect(port);
+    else queue.push(port);
+  };
+  setInterval(() => {
+    const w = panel.contentWindow;
+    if (w && w.__decibarConnect && w.Decibar) while (queue.length) w.__decibarConnect(queue.shift());
+  }, 50);
+</script>
+</body>
+</html>

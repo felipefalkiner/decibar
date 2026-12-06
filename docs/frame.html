@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Decibar page loader</title>
+</head>
+<body>
+<script>
+  // Opens one of the extension's real pages (panel.html, report.html) outside
+  // the extension: fetches it, puts a fake chrome.* in front of its scripts and
+  // replaces this document with it. Usage: frame.html?page=panel.html&stub=panel-stub.js
+  const q = new URLSearchParams(location.search);
+  const page = q.get('page');
+  const stub = q.get('stub');
+  fetch(`../${page}`)
+    .then((r) => r.text())
+    .then((html) => {
+      const inject = `<base href="../"><script src="docs/${stub}"><\/script>`;
+      document.open();
+      document.write(html.replace('<head>', `<head>${inject}`));
+      document.close();
+    });
+</script>
+</body>
+</html>

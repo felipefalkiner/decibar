@@ -9,6 +9,8 @@
 
 * { box-sizing: border-box; }
 
+[hidden] { display: none !important; } /* .rec button sets display */
+
 html, body { height: 100%; }
 
 body {

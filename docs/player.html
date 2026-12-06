@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>player</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  video { display: block; width: 100%; height: 100%; object-fit: contain; }
+  /* The drawn scene is shown over the video: headless Chrome renders
+     canvas-captured video frames as black. The meter overlay stays on top. */
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+</style>
+</head>
+<body>
+<video id="video" autoplay playsinline></video>
+<canvas id="scene" width="1280" height="720"></canvas>
+<script>
+  // A demo "embedded player": a <video> playing a drawn scene with an audio
+  // track, measured by the real content.js (loaded below with a fake chrome.*).
+  // Headless Chrome captures silence, so the analysers are fed a synthetic
+  // signal whose loudness follows the profile of each channel.
+  const q = new URLSearchParams(location.search);
+  const name = q.get('name') || 'stream';
+  const hue = Number(q.get('hue') || 210);
+  const profile = q.get('profile') || 'music';
+  document.title = name; // content.js names the stream after the frame's title
+
+  // ------------------------------------------------------------ the scene
+  const cv = document.getElementById('scene');
+  const g = cv.getContext('2d');
+  function draw(t) {
+    const bg = g.createLinearGradient(0, 0, 1280, 720);
+    bg.addColorStop(0, `hsl(${hue} 55% 18%)`);
+    bg.addColorStop(1, `hsl(${hue + 40} 60% 8%)`);
+    g.fillStyle = bg;
+    g.fillRect(0, 0, 1280, 720);
+    for (let i = 0; i < 7; i++) {
+      const x = 640 + Math.sin(t / 2400 + i * 1.7) * 480;
+      const y = 360 + Math.cos(t / 3100 + i * 2.3) * 220;
+      const r = 120 + 60 * Math.sin(t / 1800 + i);
+      const glow = g.createRadialGradient(x, y, 0, x, y, r);
+      glow.addColorStop(0, `hsla(${hue + i * 25} 80% 60% / 0.35)`);
+      glow.addColorStop(1, `hsla(${hue + i * 25} 80% 60% / 0)`);
+      g.fillStyle = glow;
+      g.fillRect(x - r, y - r, r * 2, r * 2);
+    }
+    g.fillStyle = 'rgba(255,255,255,0.92)';
+    g.font = '600 64px "Segoe UI", system-ui, sans-serif';
+    g.textAlign = 'center';
+    g.fillText(name, 640, 380);
+    g.fillStyle = '#e91916';
+    g.fillRect(40, 40, 92, 40);
+    g.fillStyle = '#fff';
+    g.font = '700 26px "Segoe UI", system-ui, sans-serif';
+    g.fillText('LIVE', 86, 70);
+    requestAnimationFrame(draw);
+  }
+  requestAnimationFrame(draw);
+
+  // ------------------------------------------------- video with audio track
+  const ac = new AudioContext();
+  const osc = ac.createOscillator();
+  const mute = ac.createGain();
+  mute.gain.value = 0;
+  const dest = ac.createMediaStreamDestination();
+  osc.connect(mute).connect(dest);
+  osc.start();
+  const video = document.getElementById('video');
+  video.muted = q.get('muted') === '1';
+  video.srcObject = new MediaStream([...cv.captureStream(30).getVideoTracks(), ...dest.stream.getAudioTracks()]);
+  video.play().catch(() => {});
+
+  // ------------------------------------------------------ synthetic signal
+  // Loudness envelope (dBFS RMS) of each profile over time.
+  const PROFILES = {
+    music: (t) => -23 + 3 * Math.sin(t / 900) + 2 * Math.sin(t / 310),
+    speech: (t) => (Math.sin(t / 260) + Math.sin(t / 170) > -0.6 ? -17 + 4 * Math.sin(t / 120) : -48),
+    quiet: (t) => -33 + 2 * Math.sin(t / 700),
+  };
+  const env = PROFILES[profile] || PROFILES.music;
+  let seed = hue + 1;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const channelOf = new WeakMap();
+  let made = 0;
+  const create = AudioContext.prototype.createAnalyser;
+  AudioContext.prototype.createAnalyser = function () {
+    const a = create.call(this);
+    channelOf.set(a, made++ % 2); // created as L, R, then K-weighted L, R
+    return a;
+  };
+  AnalyserNode.prototype.getFloatTimeDomainData = function (buf) {
+    const ch = channelOf.get(this) || 0;
+    const t = performance.now();
+    const rms = Math.pow(10, (env(t) - ch * 1.5) / 20);
+    for (let i = 0; i < buf.length; i++) {
+      // Sum of uniforms ~ gaussian, unit variance; occasional transients.
+      const n = (rnd() + rnd() + rnd() + rnd() - 2) * 1.732;
+      buf[i] = Math.max(-1, Math.min(1, n * rms * (rnd() < 0.0005 ? 1.6 : 1)));
+    }
+  };
+
+  // ---------------------------------------------------------- fake chrome.*
+  function portPair(frameId) {
+    const make = () => ({ msg: [], disc: [] });
+    const a = make();
+    const b = make();
+    const side = (self, other, sender) => ({
+      name: 'decibar',
+      sender,
+      onMessage: { addListener: (f) => self.msg.push(f) },
+      onDisconnect: { addListener: (f) => self.disc.push(f) },
+      postMessage: (m) => {
+        const copy = JSON.parse(JSON.stringify(m));
+        other.msg.forEach((f) => f(copy));
+      },
+      disconnect: () => other.disc.forEach((f) => f()),
+    });
+    return [side(a, b, {}), side(b, a, { tab: { id: 1 }, frameId })];
+  }
+  window.chrome = {
+    runtime: {
+      id: 'demo',
+      sendMessage: async (msg) => {
+        if (msg.type === 'decibar-tab-state') return { overlay: true };
+        if (msg.type === 'decibar-ping') return { open: true };
+        return undefined;
+      },
+      onMessage: { addListener() {} },
+      connect: () => {
+        const [mine, panels] = portPair(Number(q.get('frame') || 1));
+        parent.__decibarConnect(panels);
+        return mine;
+      },
+    },
+    storage: {
+      local: { get: async () => ({ side: 'right', size: q.get('size') || 'm' }) },
+      onChanged: { addListener() {} },
+    },
+  };
+</script>
+<script src="../meter.js"></script>
+<script src="../content.js"></script>
+</body>
+</html>
