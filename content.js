@@ -10,7 +10,7 @@
   window.__decibarLoaded = true;
 
   const D = Decibar;
-  const DEFAULTS = { overlay: true, side: 'right', size: 'm' };
+  const DEFAULTS = { side: 'right', size: 'm' };
   const SIZES = {
     s: { bar: 4, gap: 1, pad: 2 },
     m: { bar: 6, gap: 2, pad: 3 },
@@ -28,6 +28,10 @@
   let settings = { ...DEFAULTS };
   let dead = false;
   let panelOpen = false; // the side panel for this tab is open
+  // Meter on videos, per tab: null until the background answers (asked only
+  // once this frame has a <video>), then true/false.
+  let overlayOn = null;
+  let stateAsked = false;
   let port = null;
   let postedStreams = false;
   let actx = null;
@@ -449,7 +453,7 @@
 
   function frame() {
     rafId = 0;
-    if (dead || !settings.overlay) {
+    if (dead || overlayOn !== true) {
       for (const e of entries.values()) hideOverlay(e);
       return;
     }
@@ -481,14 +485,15 @@
       shutdown();
       return;
     }
-    if (!settings.overlay && !panelOpen) {
-      teardown(); // nobody watching: release the audio
+    if (!stateAsked && videos.length) askTabState();
+    if (overlayOn === false && !panelOpen) {
+      teardown(); // nobody watching: release the audio (a message restarts it)
       return;
     }
     syncEntries();
     for (const e of entries.values()) measure(e);
     postLevels();
-    if (!settings.overlay) for (const e of entries.values()) hideOverlay(e);
+    if (overlayOn !== true) for (const e of entries.values()) hideOverlay(e);
     else if (entries.size && !rafId) rafId = requestAnimationFrame(frame);
     tickTimer = setTimeout(tick, videos.length ? MEASURE_MS : IDLE_POLL_MS);
   }
@@ -524,10 +529,33 @@
     onSettings(next);
   });
 
-  // The panel announces when it opens or when this tab becomes active.
+  // Is the meter on videos on in this tab? (The background keeps it per tab.)
+  function askTabState() {
+    stateAsked = true;
+    chrome.runtime
+      .sendMessage({ type: 'decibar-tab-state' })
+      .then((res) => {
+        if (dead) return;
+        overlayOn = res ? !!res.overlay : true;
+        kick();
+      })
+      .catch(() => {
+        overlayOn = true; // no answer: behave as before, meter on
+        kick();
+      });
+  }
+
   chrome.runtime.onMessage.addListener((msg) => {
-    if (msg && msg.type === 'decibar-hello' && !dead) {
+    if (!msg || dead) return;
+    // The panel announces when it opens or when this tab becomes active.
+    if (msg.type === 'decibar-hello') {
       panelOpen = true;
+      kick();
+    }
+    // Shortcut or panel checkbox switched the meter for this tab.
+    if (msg.type === 'decibar-overlay') {
+      overlayOn = !!msg.on;
+      stateAsked = true;
       kick();
     }
   });

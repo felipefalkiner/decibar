@@ -55,8 +55,18 @@ stream; **Stop and generate** opens the report in a tab, with **Download PNG** a
 1. `chrome://extensions` → enable **Developer mode**.
 2. **Load unpacked** → choose this folder.
 
-Shortcut to show/hide the meter on videos: **Alt+Shift+M**
-(can be changed at `chrome://extensions/shortcuts`).
+## Meter on videos, per tab
+
+The meter over the players is switched on or off **per tab**: turning it off
+in one tab leaves the others alone. New tabs start with it on. Tabs where it
+is off show **OFF** on the extension icon.
+
+- Shortcut: **Alt+Shift+B** switches the current tab (change it at
+  `chrome://extensions/shortcuts`). Chrome only applies a suggested shortcut
+  on a fresh install: after updating from an older version, set it on that
+  page if it still shows the old one.
+- In the panel, **Meter on videos (this tab)** shows and switches the active tab.
+- Side and size are the same for all tabs.
 
 ## Notes
 
@@ -64,5 +74,5 @@ Shortcut to show/hide the meter on videos: **Alt+Shift+M**
   (autoplay policy). When that happens the panel shows
   **click the player** on the strip: one click anywhere on the player releases it.
 - Cross-origin media without CORS cannot be read; those videos do not appear.
-- When the meter over the video is off and the panel is closed, the
-  extension releases the audio and measures nothing.
+- When the meter over the video is off in a tab and the panel is not showing
+  that tab, the extension releases the audio there and measures nothing.

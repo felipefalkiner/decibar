@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Decibar",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Audio level meter (dB) for every video player on the page, even when muted, in the style of the OBS mixer.",
   "permissions": ["storage", "unlimitedStorage", "sidePanel"],
   "background": {
@@ -27,8 +27,8 @@
   },
   "commands": {
     "toggle-overlay": {
-      "suggested_key": { "default": "Alt+Shift+M" },
-      "description": "Show or hide the meter on videos"
+      "suggested_key": { "default": "Alt+Shift+B" },
+      "description": "Show or hide the meter on videos in this tab"
     }
   },
   "content_scripts": [

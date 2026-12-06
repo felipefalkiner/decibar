@@ -19,7 +19,7 @@ let lastText = 0;
 
 // ----------------------------------------------------------------- settings
 
-const DEFAULTS = { overlay: true, side: 'right', size: 'm' };
+const DEFAULTS = { side: 'right', size: 'm' };
 const controls = {
   overlay: document.getElementById('overlay'),
   side: document.getElementById('side'),
@@ -27,19 +27,33 @@ const controls = {
 };
 
 function showSettings(s) {
-  controls.overlay.checked = !!s.overlay;
   controls.side.value = s.side;
   controls.size.value = s.size;
 }
 
+// "Meter on videos" is per tab: the checkbox shows and switches the active tab.
+function showTabOverlay() {
+  if (activeTabId == null) return;
+  const tabId = activeTabId;
+  chrome.runtime
+    .sendMessage({ type: 'decibar-tab-state', tabId })
+    .then((res) => {
+      if (res && tabId === activeTabId) controls.overlay.checked = !!res.overlay;
+    })
+    .catch(() => {});
+}
+
 chrome.storage.local.get(null).then((s) => showSettings({ ...DEFAULTS, ...s }));
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area !== 'local') return;
-  chrome.storage.local.get(null).then((s) => showSettings({ ...DEFAULTS, ...s }));
+  if (area === 'local') chrome.storage.local.get(null).then((s) => showSettings({ ...DEFAULTS, ...s }));
+  if (area === 'session') showTabOverlay(); // e.g. the shortcut switched a tab
 });
-controls.overlay.addEventListener('change', () =>
-  chrome.storage.local.set({ overlay: controls.overlay.checked }),
-);
+controls.overlay.addEventListener('change', () => {
+  if (activeTabId == null) return;
+  chrome.runtime
+    .sendMessage({ type: 'decibar-set-overlay', tabId: activeTabId, on: controls.overlay.checked })
+    .catch(() => {});
+});
 controls.side.addEventListener('change', () => chrome.storage.local.set({ side: controls.side.value }));
 controls.size.addEventListener('change', () => chrome.storage.local.set({ size: controls.size.value }));
 
@@ -172,6 +186,7 @@ function setActiveTab(tabId) {
     }
   }
   if (tabId != null) chrome.tabs.sendMessage(tabId, { type: 'decibar-hello' }).catch(() => {});
+  showTabOverlay();
 }
 
 chrome.tabs.onActivated.addListener((info) => {
